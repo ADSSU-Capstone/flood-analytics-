@@ -224,16 +224,33 @@ def preprocess_data(raw):
 
     clean = pd.DataFrame()
 
-    clean['Year'] = pd.to_numeric(df.get('Year', np.nan), errors='coerce')
-    clean['Month'] = df.get('Month', pd.Series(index=df.index, dtype='object')).apply(clean_text)
-    clean['Month'] = clean['Month'].astype('string').str.strip().str.title()
+    # The supplied workbook has sparse primary date fields and a more complete
+    # second date set (Excel may expose these as Year.1 / Month.1 / Day.1).
+    year_primary = pd.to_numeric(df.get('Year', pd.Series(index=df.index, dtype='object')), errors='coerce')
+    year_secondary = pd.to_numeric(
+        df.get('Year.1', df.get('Year_weather', pd.Series(index=df.index, dtype='object'))),
+        errors='coerce'
+    )
+    clean['Year'] = year_primary.fillna(year_secondary)
+
+    month_primary = df.get('Month', pd.Series(index=df.index, dtype='object')).apply(clean_text)
+    month_secondary = df.get(
+        'Month.1', df.get('Month_weather', pd.Series(index=df.index, dtype='object'))
+    ).apply(clean_text)
+    clean['Month'] = month_primary.fillna(month_secondary).astype('string').str.strip().str.title()
     month_aliases = {
         'Jan': 'January', 'Feb': 'February', 'Mar': 'March', 'Apr': 'April',
         'Jun': 'June', 'Jul': 'July', 'Aug': 'August', 'Sep': 'September',
         'Sept': 'September', 'Oct': 'October', 'Nov': 'November', 'Dec': 'December'
     }
     clean['Month'] = clean['Month'].replace(month_aliases)
-    clean['Day'] = pd.to_numeric(df.get('Day', np.nan), errors='coerce')
+
+    day_primary = pd.to_numeric(df.get('Day', pd.Series(index=df.index, dtype='object')), errors='coerce')
+    day_secondary = pd.to_numeric(
+        df.get('Day.1', df.get('Day_weather', pd.Series(index=df.index, dtype='object'))),
+        errors='coerce'
+    )
+    clean['Day'] = day_primary.fillna(day_secondary)
     clean['Municipality'] = df.get('Municipality', pd.Series(index=df.index, dtype='object')).apply(clean_text).str.title()
     clean['Barangay'] = df.get('Barangay', pd.Series(index=df.index, dtype='object')).apply(clean_text).str.title()
     clean['Flood_Occurrence'] = pd.to_numeric(df.get('Flood Occurrence', np.nan), errors='coerce')
@@ -273,10 +290,19 @@ def preprocess_data(raw):
 
     month_map = {'January': 1, 'February': 2, 'March': 3, 'April': 4, 'May': 5, 'June': 6,
                  'July': 7, 'August': 8, 'September': 9, 'October': 10, 'November': 11, 'December': 12}
-    clean['Month_Num'] = clean['Month'].map(month_map)
-    clean['Season'] = clean['Month_Num'].apply(
-        lambda m: 'Dry Season' if m in (12, 1, 2, 3, 4, 5)
-        else ('Wet Season' if pd.notna(m) else 'Unknown'))
+    clean['Month_Num'] = pd.to_numeric(clean['Month'].map(month_map), errors='coerce')
+
+    def assign_season(month_number):
+        # Check missing values before membership tests; pandas nullable values
+        # can otherwise raise an ambiguous-boolean TypeError.
+        if pd.isna(month_number):
+            return 'Unknown'
+        month_number = int(month_number)
+        if month_number in (12, 1, 2, 3, 4, 5):
+            return 'Dry Season'
+        return 'Wet Season'
+
+    clean['Season'] = clean['Month_Num'].apply(assign_season)
 
     def severity_level(row):
         wl, fam, dmg = row['Water_Level_Ft'], row['Families_Affected'], row['Total_Damage']
