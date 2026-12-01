@@ -139,7 +139,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 st.markdown('<div class="dashboard-title">Flood Analytics Dashboard</div>', unsafe_allow_html=True)
-st.markdown('<div class="dashboard-subtitle">Historical Records and Preparedness Planning</div>', unsafe_allow_html=True)
+st.markdown('<div class="dashboard-subtitle">Data Mining for Disaster Preparedness Planning</div>', unsafe_allow_html=True)
 
 plt.rcParams.update({
     'font.family': 'sans-serif',
@@ -154,7 +154,6 @@ plt.rcParams.update({
     'axes.titlecolor': '#0f172a'
 })
 
-
 def clean_text(value):
     if pd.isna(value):
         return np.nan
@@ -163,7 +162,6 @@ def clean_text(value):
     if s.lower() in {'', 'nan', 'none', 'n/a', '-', '--', '?', 'undefined'}:
         return np.nan
     return s
-
 
 def parse_currency(val):
     s = clean_text(val)
@@ -175,7 +173,6 @@ def parse_currency(val):
     except Exception:
         return np.nan
 
-
 def parse_wind(v):
     s = clean_text(v)
     if pd.isna(s):
@@ -185,7 +182,6 @@ def parse_wind(v):
         return np.nan
     nums = [float(n) for n in nums]
     return float(np.mean(nums)) if len(nums) > 1 else nums[0]
-
 
 def parse_pressure(v):
     s = clean_text(v)
@@ -199,7 +195,6 @@ def parse_pressure(v):
         val += 1000
     return val if 900 <= val <= 1100 else np.nan
 
-
 def parse_temperature(v):
     s = clean_text(v)
     if pd.isna(s):
@@ -210,10 +205,8 @@ def parse_temperature(v):
     nums = [float(n) for n in nums]
     return float(np.mean(nums)) if len(nums) > 1 else nums[0]
 
-
 def preprocess_data(raw):
     df = raw.copy()
-
     df = df.dropna(axis=1, how='all')
 
     if any(str(val).strip().lower() in ['barangay', 'year', 'month'] for val in df.iloc[0]):
@@ -306,7 +299,6 @@ def preprocess_data(raw):
     clean['Severity'] = clean.apply(severity_level, axis=1)
     return clean
 
-
 def simple_apriori(transactions, min_support=0.05):
     n = len(transactions)
     if n == 0:
@@ -338,7 +330,6 @@ def simple_apriori(transactions, min_support=0.05):
         freq = new_freq
         k += 1
     return all_freq
-
 
 def generate_rules(freq_itemsets, min_confidence=0.3):
     rules = []
@@ -374,7 +365,6 @@ def generate_rules(freq_itemsets, min_confidence=0.3):
         seen.add(key)
         unique_rules.append(r)
     return unique_rules
-
 
 with st.sidebar:
     st.markdown("<h2 style='color: #0f172a; font-size: 1.2rem;'>Data Source</h2>", unsafe_allow_html=True)
@@ -415,18 +405,17 @@ with st.sidebar:
 
 df_f = df[(df['Barangay'].isin(barangay_filter)) & (df['Year'].between(year_range[0], year_range[1]))].copy()
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
+tab_overview, tab_obj1, tab_obj2_cluster, tab_obj2_severity, tab_obj2_rules, tab_obj3, tab_weather = st.tabs([
     "Overview",
-    "Frequency",
-    "Seasonal",
-    "High-Risk",
-    "Severity",
-    "Rules",
-    "Support",
-    "Weather"
+    "Obj 1: Frequency & Seasonality",
+    "Obj 2: High-Risk Clusters",
+    "Obj 2: Severity Classification",
+    "Obj 2: Association Rules",
+    "Obj 3: Preparedness Recommendations",
+    "Weather Context"
 ])
 
-with tab1:
+with tab_overview:
     c1, c2, c3, c4 = st.columns(4)
     c1.markdown(f'<div class="metric-box"><h3>Total Records</h3><h2>{len(df_f):,}</h2></div>', unsafe_allow_html=True)
     c2.markdown(f'<div class="metric-box"><h3>Barangays</h3><h2>{df_f["Barangay"].nunique()}</h2></div>', unsafe_allow_html=True)
@@ -450,7 +439,10 @@ with tab1:
         ax.set_ylabel('')
         st.pyplot(fig)
 
-with tab2:
+with tab_obj1:
+    st.markdown("### Objective 1: Frequency and Seasonal Occurrence")
+    st.markdown("<div class='insight-text'>Identify the most affected barangays, the most common flood-causing weather systems, and the seasonal timing of flood events.</div>", unsafe_allow_html=True)
+    
     st.markdown(f"<div class='insight-text'>The most dominant flood-causing weather system is <b>{df_f['Flood_Cause'].value_counts().idxmax()}</b>, accounting for <b>{df_f['Flood_Cause'].value_counts(normalize=True).max()*100:.1f}%</b> of all recorded events.</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='insight-text'>The barangays with the highest number of flood records are <b>{df_f['Barangay'].value_counts().idxmax()}</b> and <b>{df_f['Barangay'].value_counts().index[1]}</b>.</div>", unsafe_allow_html=True)
 
@@ -469,11 +461,11 @@ with tab2:
         sns.despine()
         st.pyplot(fig)
 
-with tab3:
-    st.markdown("<div class='insight-text'>Flood occurrences are highly concentrated in specific months, with minimal occurrences in the wet season.</div>", unsafe_allow_html=True)
-
-    col1, col2 = st.columns(2)
-    with col1:
+    st.markdown("---")
+    st.markdown("#### Seasonal Timing")
+    
+    col3, col4 = st.columns(2)
+    with col3:
         m_order = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
         m_counts = df_f['Month'].value_counts().reindex(m_order).fillna(0)
         fig, ax = plt.subplots(figsize=(8, 5))
@@ -482,7 +474,7 @@ with tab3:
         ax.set_title("Flood Occurrences by Month")
         sns.despine()
         st.pyplot(fig)
-    with col2:
+    with col4:
         s_counts = df_f['Season'].value_counts()
         fig, ax = plt.subplots(figsize=(8, 5))
         sns.barplot(x=s_counts.index, y=s_counts.values, palette="Set2", ax=ax)
@@ -498,7 +490,10 @@ with tab3:
         plt.tight_layout()
         st.pyplot(fig)
 
-with tab4:
+with tab_obj2_cluster:
+    st.markdown("### Objective 2: Identifying Patterns via K-Means Clustering")
+    st.markdown("<div class='insight-text'>Group flood events by risk characteristics to identify high-risk barangays (Tier 1).</div>", unsafe_allow_html=True)
+
     agg = df_f.groupby('Barangay').agg(
         Total_Records=('Year', 'count'),
         Mean_Water_Level=('Water_Level_Ft', 'mean'),
@@ -558,7 +553,10 @@ with tab4:
     else:
         st.info("Not enough barangays for clustering.")
 
-with tab5:
+with tab_obj2_severity:
+    st.markdown("### Objective 2: Classifying Flood Severity via Decision Tree")
+    st.markdown("<div class='insight-text'>Categorize flood events by severity level based on water level, number of affected families, and recorded damage.</div>", unsafe_allow_html=True)
+    
     mdf = df_f.dropna(subset=['Water_Level_Ft', 'Families_Affected', 'Total_Damage', 'Severity'])
     if len(mdf) > 15 and mdf['Severity'].nunique() >= 2:
         Xm = mdf[['Water_Level_Ft', 'Families_Affected', 'Total_Damage']].values
@@ -604,7 +602,10 @@ with tab5:
     else:
         st.info("Not enough data for Decision Tree.")
 
-with tab6:
+with tab_obj2_rules:
+    st.markdown("### Objective 2: Discovering Associations via Apriori")
+    st.markdown("<div class='insight-text'>Discover relationships between flood-causing weather systems, affected barangays, seasonal timing, and damage outcomes.</div>", unsafe_allow_html=True)
+    
     txn_df = df_f.dropna(subset=['Barangay'])
     transactions = []
     for _, row in txn_df.iterrows():
@@ -651,22 +652,23 @@ with tab6:
     else:
         st.info("Not enough transactions for Association Rules.")
 
-with tab7:
+with tab_obj3:
+    st.markdown("### Objective 3: Data-Driven Preparedness Recommendations")
+    st.markdown("<div class='insight-text'>These recommendations are generated based on the patterns and trends identified in the previous tabs.</div>", unsafe_allow_html=True)
+    
     top_brgy = df_f['Barangay'].value_counts().idxmax() if not df_f.empty else 'N/A'
     top_cause = df_f['Flood_Cause'].value_counts().idxmax() if not df_f.empty else 'N/A'
     top_month = df_f['Month'].value_counts().idxmax() if df_f['Month'].notna().any() else 'N/A'
     high_sev_pct = (df_f['Severity'] == 'High').sum() / max(len(df_f), 1) * 100
 
-    st.markdown(f"<div class='insight-text'><b>Concentration of Flood Risk:</b> A small group of barangays accounts for a disproportionate share of all recorded flood events and damage. The barangay with the highest frequency is <b>{top_brgy}</b>.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='insight-text'><b>Seasonal and Monthly Concentration:</b> Flood occurrences are not uniformly distributed. The most frequently recorded flood month is <b>{top_month}</b>.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='insight-text'><b>Dominant Flood-Causing Weather System:</b> The most frequently recorded flood-causing weather system is <b>{top_cause}</b>.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='insight-text'><b>Severity Profile of Flood Events:</b> Of all filtered flood records, <b>{high_sev_pct:.1f}%</b> are classified as High severity, with water level, family count, and total damage serving as the primary discriminators.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='insight-text'><b>Barangay-Specific Risk Mitigation:</b> Priority for resource allocation and evacuation infrastructure should be given to Tier 1 barangays identified by the clustering algorithm.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='insight-text'><b>Seasonal Risk Calendar:</b> Preparedness measures, resource prepositioning, and community awareness campaigns should be intensified leading up to the peak flood months.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='insight-text'><b>Rapid Severity Assessment:</b> The decision tree model provides a clear set of rules for the MDRRMO to quickly assess the potential severity of an incoming flood event based on initial damage and impact reports.</div>", unsafe_allow_html=True)
-    st.markdown(f"<div class='insight-text'><b>Weather System Advisories:</b> Specific advisories and automatic protocols for flood monitoring should be triggered when PAGASA reports the dominant flood-causing weather systems.</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='insight-text'><b>1. Concentration of Flood Risk:</b> A small group of barangays accounts for a disproportionate share of all recorded flood events and damage. The barangay with the highest frequency is <b>{top_brgy}</b>. The LGU should prioritize budget allocation and infrastructure projects in these areas.</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='insight-text'><b>2. Seasonal Risk Calendar:</b> Flood occurrences are not uniformly distributed. The most frequently recorded flood month is <b>{top_month}</b>. Preparedness measures, resource prepositioning, and community awareness campaigns should be intensified leading up to this peak flood month.</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='insight-text'><b>3. Weather System Advisories:</b> The most frequently recorded flood-causing weather system is <b>{top_cause}</b>. Specific advisories and automatic protocols for flood monitoring should be triggered when PAGASA reports this weather system.</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='insight-text'><b>4. Barangay-Specific Risk Mitigation:</b> Priority for resource allocation and evacuation infrastructure should be given to the Tier 1 barangays identified by the clustering algorithm in the High-Risk tab.</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='insight-text'><b>5. Rapid Severity Assessment:</b> The decision tree model provides a clear set of rules for the MDRRMO to quickly assess the potential severity of an incoming flood event based on initial damage and impact reports ({high_sev_pct:.1f}% of historical events are High severity).</div>", unsafe_allow_html=True)
 
-with tab8:
+with tab_weather:
+    st.markdown("### Weather Context")
     st.markdown("<div class='insight-text'>Weather observations are recorded as a multi-day window per flood event block. The analysis below correlates those observations with flood severity and impact.</div>", unsafe_allow_html=True)
 
     wdf = df_f.dropna(subset=['Rainfall_mm', 'Water_Level_Ft'])
