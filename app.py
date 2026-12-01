@@ -245,6 +245,15 @@ def preprocess_data(raw):
     }
     clean['Month'] = clean['Month'].replace(month_aliases)
 
+    # Accept month names, abbreviations, and numeric month values (1-12).
+    month_numeric_names = {
+        str(i): name for i, name in enumerate(
+            ['', 'January', 'February', 'March', 'April', 'May', 'June',
+             'July', 'August', 'September', 'October', 'November', 'December']
+        ) if i > 0
+    }
+    clean['Month'] = clean['Month'].replace(month_numeric_names)
+
     day_primary = pd.to_numeric(df.get('Day', pd.Series(index=df.index, dtype='object')), errors='coerce')
     day_secondary = pd.to_numeric(
         df.get('Day.1', df.get('Day_weather', pd.Series(index=df.index, dtype='object'))),
@@ -467,8 +476,21 @@ with tab_overview:
         st.pyplot(fig)
     with col_b:
         fig, ax = plt.subplots(figsize=(8, 4))
-        df_f['Flood_Cause'].value_counts().head(8).plot(kind='pie', autopct='%1.1f%%', colors=sns.color_palette("Set2"), ax=ax, textprops={'fontsize': 9})
-        ax.set_title("Flood Cause Distribution")
+        cause_counts = df_f['Flood_Cause'].dropna().value_counts()
+        if not cause_counts.empty:
+            # Use all recorded causes so pie-chart percentages share the same
+            # denominator as the percentage reported in the Frequency tab.
+            cause_counts.plot(
+                kind='pie',
+                autopct='%1.1f%%',
+                colors=sns.color_palette("Set2", n_colors=len(cause_counts)),
+                ax=ax,
+                textprops={'fontsize': 8}
+            )
+            ax.set_title("Flood Cause Distribution (All Recorded Causes)")
+        else:
+            ax.text(0.5, 0.5, "No flood-cause data available", ha='center', va='center')
+            ax.set_title("Flood Cause Distribution")
         ax.set_ylabel('')
         st.pyplot(fig)
 
@@ -476,7 +498,19 @@ with tab_frequency:
     st.markdown("### Frequency and Seasonal Occurrence")
     st.markdown("<div class='insight-text'>Identify the most affected barangays, the most common flood-causing weather systems, and the seasonal timing of flood events.</div>", unsafe_allow_html=True)
     
-    st.markdown(f"<div class='insight-text'>The most dominant flood-causing weather system is <b>{df_f['Flood_Cause'].value_counts().idxmax()}</b>, accounting for <b>{df_f['Flood_Cause'].value_counts(normalize=True).max()*100:.1f}%</b> of all recorded events.</div>", unsafe_allow_html=True)
+    cause_counts_all = df_f['Flood_Cause'].dropna().value_counts()
+    if not cause_counts_all.empty:
+        dominant_cause = cause_counts_all.index[0]
+        dominant_cause_pct = cause_counts_all.iloc[0] / cause_counts_all.sum() * 100
+        st.markdown(
+            f"<div class='insight-text'>The most dominant flood-causing weather system is "
+            f"<b>{dominant_cause}</b>, accounting for <b>{dominant_cause_pct:.1f}%</b> "
+            f"of records with a recorded flood cause.</div>",
+            unsafe_allow_html=True
+        )
+    else:
+        st.info("No flood-cause values are available for the selected filters.")
+
     barangay_counts = df_f['Barangay'].value_counts()
     top_count = barangay_counts.max() if not barangay_counts.empty else 0
     top_barangays = barangay_counts[barangay_counts == top_count].index.tolist() if top_count else []
@@ -528,7 +562,8 @@ with tab_frequency:
             f"<div class='insight-text'>Annual frequency is calculated from "
             f"<b>{valid_year_records:,}</b> records with a non-missing event Year. "
             f"The mean is <b>{mean_annual:.2f}</b> records per calendar year across "
-            f"{len(annual_counts)} calendar years in the displayed range. Years with no "
+            f"{len(annual_counts)} calendar years ({int(annual_counts.index.min())}-"
+            f"{int(annual_counts.index.max())}) in the selected data. Years with no "
             f"record in that range are shown as zero.</div>",
             unsafe_allow_html=True
         )
@@ -549,12 +584,19 @@ with tab_frequency:
         sns.despine()
         st.pyplot(fig)
     with col4:
-        s_counts = df_f.loc[df_f['Season'] != 'Unknown', 'Season'].value_counts().reindex(['Dry Season', 'Wet Season']).fillna(0)
+        known_season_df = df_f[df_f['Season'].isin(['Dry Season', 'Wet Season'])]
+        s_counts = known_season_df['Season'].value_counts().reindex(['Dry Season', 'Wet Season']).fillna(0)
+        unknown_season_count = int((df_f['Season'] == 'Unknown').sum())
         fig, ax = plt.subplots(figsize=(8, 5))
         sns.barplot(x=s_counts.index, y=s_counts.values, palette="Set2", ax=ax)
         ax.set_title("Flood Occurrences by Season")
         sns.despine()
         st.pyplot(fig)
+        st.caption(
+            f"Season is assigned from the event month: December-May = Dry Season; "
+            f"June-November = Wet Season. Records with missing or unrecognized months: "
+            f"{unknown_season_count}."
+        )
 
     pivot = df_f.pivot_table(index='Month', columns='Year', values='Water_Level_Ft', aggfunc='count', fill_value=0).reindex(m_order).fillna(0)
     if pivot.size > 0:
