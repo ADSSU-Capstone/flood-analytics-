@@ -700,15 +700,21 @@ with tab_weather:
             plt.tight_layout()
             st.pyplot(fig)
 
-        # UPDATED SECTION: Top 20 Highest Rainfall Events with Barangay Labels
         fig, ax = plt.subplots(figsize=(10, 6))
         wdf_sorted = wdf.sort_values('Rainfall_mm', ascending=False).head(20).copy()
         
-        # Create a descriptive label combining Barangay and Date
-        wdf_sorted['Event_Label'] = wdf_sorted.apply(
-            lambda r: f"{r['Barangay']} ({str(r['Month'])[:3]} {int(r['Year']) if pd.notna(r['Year']) else ''})", 
-            axis=1
-        )
+        def make_label(row):
+            b = row['Barangay']
+            m = row['Weather_Month'] if pd.notna(row['Weather_Month']) else row['Month']
+            y = row['Weather_Year'] if pd.notna(row['Weather_Year']) else row['Year']
+            
+            m_str = str(m)[:3] if pd.notna(m) else ""
+            y_str = str(int(y)) if pd.notna(y) else ""
+            
+            date_part = f"{m_str} {y_str}".strip()
+            return f"{b} ({date_part})" if date_part else b
+            
+        wdf_sorted['Event_Label'] = wdf_sorted.apply(make_label, axis=1)
         
         sns.barplot(data=wdf_sorted, x='Rainfall_mm', y='Event_Label', hue='Severity', 
                     palette={'High': '#dc2626', 'Moderate': '#f59e0b', 'Low': '#10b981'}, 
