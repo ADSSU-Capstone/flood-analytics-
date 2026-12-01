@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
+import re
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -153,82 +154,170 @@ plt.rcParams.update({
     'axes.titlecolor': '#0f172a'
 })
 
+
 def clean_text(value):
-    if pd.isna(value): return np.nan
+    if pd.isna(value):
+        return np.nan
     s = str(value).replace('\xa0', ' ').replace('\u200b', '').replace('\t', ' ').replace('\n', ' ')
     s = ' '.join(s.split()).strip()
-    if s.lower() in {'', 'nan', 'none', 'n/a', '-', '--', '?', 'undefined'}: return np.nan
+    if s.lower() in {'', 'nan', 'none', 'n/a', '-', '--', '?', 'undefined'}:
+        return np.nan
     return s
+
 
 def parse_currency(val):
     s = clean_text(val)
-    if pd.isna(s): return np.nan
+    if pd.isna(s):
+        return np.nan
     s = str(s).replace(',', '').replace('PHP', '').replace('php', '').strip()
-    try: return float(s)
-    except: return np.nan
+    try:
+        return float(s)
+    except Exception:
+        return np.nan
+
+
+def parse_wind(v):
+    s = clean_text(v)
+    if pd.isna(s):
+        return np.nan
+    nums = re.findall(r'\d+(?:\.\d+)?', s)
+    if not nums:
+        return np.nan
+    nums = [float(n) for n in nums]
+    return float(np.mean(nums)) if len(nums) > 1 else nums[0]
+
+
+def parse_pressure(v):
+    s = clean_text(v)
+    if pd.isna(s):
+        return np.nan
+    nums = re.findall(r'\d{3,4}', s)
+    if not nums:
+        return np.nan
+    val = float(nums[0])
+    if val < 100:
+        val += 1000
+    return val if 900 <= val <= 1100 else np.nan
+
+
+def parse_temperature(v):
+    s = clean_text(v)
+    if pd.isna(s):
+        return np.nan
+    nums = re.findall(r'\d+(?:\.\d+)?', s)
+    if not nums:
+        return np.nan
+    nums = [float(n) for n in nums]
+    return float(np.mean(nums)) if len(nums) > 1 else nums[0]
+
 
 def preprocess_data(raw):
     df = raw.copy()
-    
+
+    df = df.dropna(axis=1, how='all')
+
     if any(str(val).strip().lower() in ['barangay', 'year', 'month'] for val in df.iloc[0]):
         df.columns = [clean_text(c) for c in df.iloc[0]]
         df = df.iloc[1:].reset_index(drop=True)
-        
+
     df.columns = df.columns.astype(str).str.strip()
+
     cols = pd.Series(df.columns)
     for dup in cols[cols.duplicated()].unique():
-        cols[cols[cols == dup].index] = [f"{dup}_{i}" if i != 0 else dup for i in range(sum(cols == dup))]
+        idxs = cols[cols == dup].index
+        for n, i in enumerate(idxs):
+            cols[i] = dup if n == 0 else f"{dup}_weather"
     df.columns = cols
 
     clean = pd.DataFrame()
+
     clean['Year'] = pd.to_numeric(df.get('Year', np.nan), errors='coerce').ffill()
     clean['Month'] = df.get('Month', pd.Series()).astype(str).str.strip().str.title()
+    clean['Day'] = pd.to_numeric(df.get('Day', np.nan), errors='coerce')
+    clean['Municipality'] = df.get('Municipality', pd.Series()).astype(str).str.strip().str.title()
     clean['Barangay'] = df.get('Barangay', pd.Series()).astype(str).str.strip().str.title()
+    clean['Flood_Occurrence'] = pd.to_numeric(df.get('Flood Occurrence', np.nan), errors='coerce')
     clean['Flood_Cause'] = df.get('Flood Cause', pd.Series()).astype(str).str.strip()
-    clean['Flood_Cause'] = clean['Flood_Cause'].replace('Tropica Storm VINTA', 'Tropical Storm VINTA')
-    
-    clean['Water_Level_Ft'] = pd.to_numeric(df.get('Water Level', pd.Series()).astype(str).str.extract(r'(\d+(?:\.\d+)?)')[0], errors='coerce')
-    clean['Families_Affected'] = pd.to_numeric(df.get('No. of Families affected', pd.Series()).astype(str).str.extract(r'(\d+)')[0], errors='coerce')
+    clean['Flood_Cause'] = clean['Flood_Cause'].replace({
+        'Tropica Storm VINTA': 'Tropical Storm VINTA',
+        'Low-Pressure Area (LPA)': 'Low Pressure Area (LPA)',
+    })
+
+    wl_raw = df.get('Water Level', pd.Series()).astype(str)
+    clean['Water_Level_Ft'] = pd.to_numeric(
+        wl_raw.str.extract(r'(\d+(?:\.\d+)?)')[0], errors='coerce')
+
+    clean['Families_Affected'] = pd.to_numeric(
+        df.get('No. of Families affected', pd.Series()).astype(str)
+          .str.replace(',', '').str.extract(r'(\d+)')[0], errors='coerce')
+
     clean['Damage_Infrastructure'] = df.get('Damage Infrastructure', pd.Series()).apply(parse_currency)
     clean['Damage_Agriculture'] = df.get('Damage Agriculture', pd.Series()).apply(parse_currency)
     clean['Total_Damage'] = clean['Damage_Infrastructure'].fillna(0) + clean['Damage_Agriculture'].fillna(0)
-    
+
+    clean['Weather_Year'] = pd.to_numeric(df.get('Year_weather', np.nan), errors='coerce')
+    clean['Weather_Month'] = df.get('Month_weather', pd.Series()).astype(str).str.strip().str.title()
+    clean['Weather_Day'] = pd.to_numeric(df.get('Day_weather', np.nan), errors='coerce')
+    clean['Weather'] = df.get('Weather', pd.Series()).apply(clean_text)
+    clean['Temperature'] = df.get('Temperature(°C)', pd.Series()).apply(parse_temperature)
+
+    clean['Rainfall_mm'] = pd.to_numeric(
+        df.get('Rainfall (mm)', pd.Series()).astype(str)
+          .str.extract(r'(\d+(?:\.\d+)?)')[0], errors='coerce')
+
+    clean['Wind_kmh'] = df.get('Wind', pd.Series()).apply(parse_wind)
+    clean['Pressure_mb'] = df.get('Pressure', pd.Series()).apply(parse_pressure)
+
     clean = clean.dropna(subset=['Barangay'])
     clean = clean[~clean['Barangay'].isin(['Nan', 'None', ''])]
 
-    month_map = {'January':1, 'February':2, 'March':3, 'April':4, 'May':5, 'June':6, 'July':7, 'August':8, 'September':9, 'October':10, 'November':11, 'December':12}
+    month_map = {'January': 1, 'February': 2, 'March': 3, 'April': 4, 'May': 5, 'June': 6,
+                 'July': 7, 'August': 8, 'September': 9, 'October': 10, 'November': 11, 'December': 12}
     clean['Month_Num'] = clean['Month'].map(month_map)
-    clean['Season'] = clean['Month_Num'].apply(lambda m: 'Dry Season' if m in (12,1,2,3,4,5) else ('Wet Season' if pd.notna(m) else 'Unknown'))
-    
+    clean['Season'] = clean['Month_Num'].apply(
+        lambda m: 'Dry Season' if m in (12, 1, 2, 3, 4, 5)
+        else ('Wet Season' if pd.notna(m) else 'Unknown'))
+
     def severity_level(row):
         wl, fam, dmg = row['Water_Level_Ft'], row['Families_Affected'], row['Total_Damage']
         high_count = 0
         low_count = 0
         if pd.notna(wl):
-            if wl > 4.0: high_count += 1
-            if wl <= 2.0: low_count += 1
+            if wl > 4.0:
+                high_count += 1
+            if wl <= 2.0:
+                low_count += 1
         if pd.notna(fam):
-            if fam > 200: high_count += 1
-            if fam < 50: low_count += 1
+            if fam > 200:
+                high_count += 1
+            if fam < 50:
+                low_count += 1
         if pd.notna(dmg):
-            if dmg > 500000: high_count += 1
-            if dmg < 100000: low_count += 1
-        if high_count >= 2: return 'High'
-        if low_count == 3: return 'Low'
+            if dmg > 500000:
+                high_count += 1
+            if dmg < 100000:
+                low_count += 1
+        if high_count >= 2:
+            return 'High'
+        if low_count == 3:
+            return 'Low'
         return 'Moderate'
-        
+
     clean['Severity'] = clean.apply(severity_level, axis=1)
     return clean
 
+
 def simple_apriori(transactions, min_support=0.05):
     n = len(transactions)
-    if n == 0: return {}
+    if n == 0:
+        return {}
     items = sorted(set(item for t in transactions for item in t))
     freq = {}
     for item in items:
         count = sum(1 for t in transactions if item in t)
         support = count / n
-        if support >= min_support: freq[frozenset([item])] = support
+        if support >= min_support:
+            freq[frozenset([item])] = support
     all_freq = dict(freq)
     k = 2
     while freq:
@@ -237,41 +326,55 @@ def simple_apriori(transactions, min_support=0.05):
         for i in range(len(freq_list)):
             for j in range(i + 1, len(freq_list)):
                 union = freq_list[i] | freq_list[j]
-                if len(union) == k: candidates.add(union)
+                if len(union) == k:
+                    candidates.add(union)
         new_freq = {}
         for cand in candidates:
             count = sum(1 for t in transactions if cand.issubset(t))
             support = count / n
-            if support >= min_support: new_freq[cand] = support
+            if support >= min_support:
+                new_freq[cand] = support
         all_freq.update(new_freq)
         freq = new_freq
         k += 1
     return all_freq
 
+
 def generate_rules(freq_itemsets, min_confidence=0.3):
     rules = []
     for itemset, support in freq_itemsets.items():
-        if len(itemset) < 2: continue
+        if len(itemset) < 2:
+            continue
         for item in itemset:
             antecedent = frozenset([item])
             consequent = itemset - antecedent
-            if not consequent: continue
+            if not consequent:
+                continue
             ant_support = freq_itemsets.get(antecedent, 0)
-            if ant_support <= 0: continue
+            if ant_support <= 0:
+                continue
             confidence = support / ant_support
-            if confidence < min_confidence: continue
+            if confidence < min_confidence:
+                continue
             cons_support = freq_itemsets.get(consequent, 0)
             lift = confidence / cons_support if cons_support > 0 else 0
-            rules.append({'antecedent': set(antecedent), 'consequent': set(consequent), 'support': support, 'confidence': confidence, 'lift': lift})
-            
+            rules.append({
+                'antecedent': set(antecedent),
+                'consequent': set(consequent),
+                'support': support,
+                'confidence': confidence,
+                'lift': lift
+            })
     seen = set()
     unique_rules = []
     for r in rules:
         key = (frozenset(r['antecedent']), frozenset(r['consequent']))
-        if key in seen: continue
+        if key in seen:
+            continue
         seen.add(key)
         unique_rules.append(r)
     return unique_rules
+
 
 with st.sidebar:
     st.markdown("<h2 style='color: #0f172a; font-size: 1.2rem;'>Data Source</h2>", unsafe_allow_html=True)
@@ -288,10 +391,10 @@ if uploaded_file is not None:
 elif use_example:
     try:
         raw_data = pd.read_excel("FloodData.xlsx")
-    except:
+    except Exception:
         try:
             raw_data = pd.read_csv("FloodData.csv")
-        except:
+        except Exception:
             pass
 
 if raw_data is None:
@@ -312,14 +415,15 @@ with st.sidebar:
 
 df_f = df[(df['Barangay'].isin(barangay_filter)) & (df['Year'].between(year_range[0], year_range[1]))].copy()
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
-    "Overview", 
-    "Frequency", 
-    "Seasonal", 
-    "High-Risk", 
-    "Severity", 
-    "Rules", 
-    "Support"
+tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
+    "Overview",
+    "Frequency",
+    "Seasonal",
+    "High-Risk",
+    "Severity",
+    "Rules",
+    "Support",
+    "Weather"
 ])
 
 with tab1:
@@ -328,9 +432,9 @@ with tab1:
     c2.markdown(f'<div class="metric-box"><h3>Barangays</h3><h2>{df_f["Barangay"].nunique()}</h2></div>', unsafe_allow_html=True)
     c3.markdown(f'<div class="metric-box"><h3>Families Affected</h3><h2>{int(df_f["Families_Affected"].sum()):,}</h2></div>', unsafe_allow_html=True)
     c4.markdown(f'<div class="metric-box"><h3>Total Damage (PHP)</h3><h2>{int(df_f["Total_Damage"].sum()):,}</h2></div>', unsafe_allow_html=True)
-    
+
     st.markdown(f"<div class='insight-text'>The dataset comprises {len(df_f)} records across {df_f['Barangay'].nunique()} barangays. A total of {int(df_f['Families_Affected'].sum()):,} families were affected with PHP {int(df_f['Total_Damage'].sum()):,} in damages.</div>", unsafe_allow_html=True)
-    
+
     col_a, col_b = st.columns(2)
     with col_a:
         fig, ax = plt.subplots(figsize=(8, 4))
@@ -349,7 +453,7 @@ with tab1:
 with tab2:
     st.markdown(f"<div class='insight-text'>The most dominant flood-causing weather system is <b>{df_f['Flood_Cause'].value_counts().idxmax()}</b>, accounting for <b>{df_f['Flood_Cause'].value_counts(normalize=True).max()*100:.1f}%</b> of all recorded events.</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='insight-text'>The barangays with the highest number of flood records are <b>{df_f['Barangay'].value_counts().idxmax()}</b> and <b>{df_f['Barangay'].value_counts().index[1]}</b>.</div>", unsafe_allow_html=True)
-    
+
     col1, col2 = st.columns(2)
     with col1:
         fig, ax = plt.subplots(figsize=(8, 5))
@@ -367,10 +471,10 @@ with tab2:
 
 with tab3:
     st.markdown("<div class='insight-text'>Flood occurrences are highly concentrated in specific months, with minimal occurrences in the wet season.</div>", unsafe_allow_html=True)
-    
+
     col1, col2 = st.columns(2)
     with col1:
-        m_order = ['January','February','March','April','May','June','July','August','September','October','November','December']
+        m_order = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
         m_counts = df_f['Month'].value_counts().reindex(m_order).fillna(0)
         fig, ax = plt.subplots(figsize=(8, 5))
         sns.barplot(x=m_counts.index, y=m_counts.values, palette="Blues_d", ax=ax)
@@ -410,18 +514,18 @@ with tab4:
         X = agg[feature_cols].copy()
         X = X.loc[:, X.std() > 0]
         X_scaled = StandardScaler().fit_transform(X)
-        
+
         km = KMeans(n_clusters=3, random_state=42, n_init=10)
         labels = km.fit_predict(X_scaled)
         sil = silhouette_score(X_scaled, labels) if len(set(labels)) > 1 else 0.0
-        
+
         st.markdown(f"<div class='insight-text'>K-Means clustering identified 3 distinct clusters with a Silhouette Score of <b>{sil:.4f}</b> and a Within-Cluster Sum of Squares (WSS) of <b>{km.inertia_:,.2f}</b>.</div>", unsafe_allow_html=True)
-        
+
         c1, c2, c3 = st.columns(3)
         c1.metric("Clusters", 3)
         c2.metric("Silhouette Score", f"{sil:.4f}")
         c3.metric("Within-Cluster SS", f"{km.inertia_:,.2f}")
-        
+
         agg['Cluster'] = labels
         cluster_rank = agg.groupby('Cluster')['Total_Damage'].mean().sort_values(ascending=False)
         rank_map = {c: f"Tier {i+1}" for i, c in enumerate(cluster_rank.index)}
@@ -461,27 +565,27 @@ with tab5:
         ym = mdf['Severity'].values
         le = LabelEncoder()
         y_enc = le.fit_transform(ym)
-        
+
         min_class_count = pd.Series(y_enc).value_counts().min()
         stratify_arg = y_enc if min_class_count >= 2 else None
-        
+
         X_train, X_test, y_train, y_test = train_test_split(Xm, y_enc, test_size=0.30, random_state=42, stratify=stratify_arg)
         dt = DecisionTreeClassifier(max_depth=4, random_state=42, min_samples_leaf=2).fit(X_train, y_train)
         y_pred = dt.predict(X_test)
-        
+
         acc = accuracy_score(y_test, y_pred)
         prec = precision_score(y_test, y_pred, average='macro', zero_division=0)
         rec = recall_score(y_test, y_pred, average='macro', zero_division=0)
         f1 = f1_score(y_test, y_pred, average='macro', zero_division=0)
-        
+
         st.markdown(f"<div class='insight-text'>The decision tree classifier achieved an Accuracy of <b>{acc:.4f}</b>, Precision of <b>{prec:.4f}</b>, Recall of <b>{rec:.4f}</b>, and an F1-Score of <b>{f1:.4f}</b>.</div>", unsafe_allow_html=True)
-        
+
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Accuracy", f"{acc:.4f}")
         c2.metric("Precision", f"{prec:.4f}")
         c3.metric("Recall", f"{rec:.4f}")
         c4.metric("F1-Score", f"{f1:.4f}")
-        
+
         col1, col2 = st.columns(2)
         with col1:
             fig, ax = plt.subplots(figsize=(12, 6))
@@ -505,8 +609,10 @@ with tab6:
     transactions = []
     for _, row in txn_df.iterrows():
         txn = [f"Barangay={row['Barangay']}", f"Cause={row['Flood_Cause']}", f"Severity={row['Severity']}"]
-        if pd.notna(row['Season']) and row['Season'] != 'Unknown': txn.append(f"Season={row['Season']}")
-        if pd.notna(row['Month']): txn.append(f"Month={row['Month']}")
+        if pd.notna(row['Season']) and row['Season'] != 'Unknown':
+            txn.append(f"Season={row['Season']}")
+        if pd.notna(row['Month']):
+            txn.append(f"Month={row['Month']}")
         transactions.append(set(txn))
 
     if len(transactions) >= 5:
@@ -514,14 +620,20 @@ with tab6:
         rules = generate_rules(freq, min_confidence=0.3)
 
         st.markdown(f"<div class='insight-text'>The Apriori algorithm generated <b>{len(freq)}</b> frequent itemsets and <b>{len(rules)}</b> rules using a minimum support of 0.05 and minimum confidence of 0.3.</div>", unsafe_allow_html=True)
-        
+
         c1, c2, c3 = st.columns(3)
         c1.metric("Frequent Itemsets", len(freq))
         c2.metric("Rules Mined", len(rules))
         c3.metric("Transactions", len(transactions))
 
         if rules:
-            rules_df = pd.DataFrame([{'Antecedent': ', '.join(sorted(r['antecedent'])), 'Consequent': ', '.join(sorted(r['consequent'])), 'Support': round(r['support'], 4), 'Confidence': round(r['confidence'], 4), 'Lift': round(r['lift'], 4)} for r in rules]).sort_values(['Lift', 'Confidence'], ascending=False)
+            rules_df = pd.DataFrame([{
+                'Antecedent': ', '.join(sorted(r['antecedent'])),
+                'Consequent': ', '.join(sorted(r['consequent'])),
+                'Support': round(r['support'], 4),
+                'Confidence': round(r['confidence'], 4),
+                'Lift': round(r['lift'], 4)
+            } for r in rules]).sort_values(['Lift', 'Confidence'], ascending=False)
             st.dataframe(rules_df.head(30), use_container_width=True, height=400)
 
             fig, ax = plt.subplots(figsize=(9, 5))
@@ -553,3 +665,49 @@ with tab7:
     st.markdown(f"<div class='insight-text'><b>Seasonal Risk Calendar:</b> Preparedness measures, resource prepositioning, and community awareness campaigns should be intensified leading up to the peak flood months.</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='insight-text'><b>Rapid Severity Assessment:</b> The decision tree model provides a clear set of rules for the MDRRMO to quickly assess the potential severity of an incoming flood event based on initial damage and impact reports.</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='insight-text'><b>Weather System Advisories:</b> Specific advisories and automatic protocols for flood monitoring should be triggered when PAGASA reports the dominant flood-causing weather systems.</div>", unsafe_allow_html=True)
+
+with tab8:
+    st.markdown("<div class='insight-text'>Weather observations are recorded as a multi-day window per flood event block. The analysis below correlates those observations with flood severity and impact.</div>", unsafe_allow_html=True)
+
+    wdf = df_f.dropna(subset=['Rainfall_mm', 'Water_Level_Ft'])
+
+    if len(wdf) > 5:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.markdown(f'<div class="metric-box"><h3>Avg Rainfall</h3><h2>{wdf["Rainfall_mm"].mean():.1f} mm</h2></div>', unsafe_allow_html=True)
+        c2.markdown(f'<div class="metric-box"><h3>Peak Rainfall</h3><h2>{wdf["Rainfall_mm"].max():.1f} mm</h2></div>', unsafe_allow_html=True)
+        c3.markdown(f'<div class="metric-box"><h3>Avg Wind</h3><h2>{wdf["Wind_kmh"].mean():.1f} km/h</h2></div>', unsafe_allow_html=True)
+        c4.markdown(f'<div class="metric-box"><h3>Avg Pressure</h3><h2>{wdf["Pressure_mb"].mean():.1f} mb</h2></div>', unsafe_allow_html=True)
+
+        col1, col2 = st.columns(2)
+        with col1:
+            fig, ax = plt.subplots(figsize=(7, 5))
+            hue_order = [s for s in ['High', 'Moderate', 'Low'] if s in wdf['Severity'].unique()]
+            sns.scatterplot(data=wdf, x='Rainfall_mm', y='Water_Level_Ft', hue='Severity', hue_order=hue_order, palette={'High': '#dc2626', 'Moderate': '#f59e0b', 'Low': '#10b981'}, ax=ax, s=80, alpha=0.8)
+            ax.set_title("Rainfall vs. Flood Water Level")
+            ax.set_xlabel("Rainfall (mm)")
+            ax.set_ylabel("Water Level (ft)")
+            sns.despine()
+            st.pyplot(fig)
+
+        with col2:
+            fig, ax = plt.subplots(figsize=(7, 5))
+            corr_cols = ['Rainfall_mm', 'Wind_kmh', 'Pressure_mb', 'Temperature', 'Water_Level_Ft', 'Families_Affected']
+            corr = wdf[corr_cols].apply(pd.to_numeric, errors='coerce')
+            sns.heatmap(corr.corr(), annot=True, fmt='.2f', cmap='RdBu_r', center=0, ax=ax, cbar_kws={'label': 'Pearson r'}, annot_kws={"size": 9})
+            ax.set_title("Correlation: Weather vs. Flood Impact")
+            plt.tight_layout()
+            st.pyplot(fig)
+
+        fig, ax = plt.subplots(figsize=(10, 4.5))
+        wdf_sorted = wdf.sort_values('Rainfall_mm', ascending=False).head(20)
+        sns.barplot(data=wdf_sorted, x='Rainfall_mm', y=wdf_sorted.index.astype(str), hue='Severity', palette={'High': '#dc2626', 'Moderate': '#f59e0b', 'Low': '#10b981'}, ax=ax, dodge=False)
+        ax.set_title("Top 20 Highest Rainfall Events")
+        ax.set_xlabel("Rainfall (mm)")
+        ax.set_ylabel("Record Index")
+        sns.despine()
+        plt.tight_layout()
+        st.pyplot(fig)
+
+        st.markdown(f"<div class='insight-text'>Average rainfall during flood events: <b>{wdf['Rainfall_mm'].mean():.1f} mm</b>. Peak rainfall observed: <b>{wdf['Rainfall_mm'].max():.1f} mm</b>. Average wind speed: <b>{wdf['Wind_kmh'].mean():.1f} km/h</b>.</div>", unsafe_allow_html=True)
+    else:
+        st.info("Insufficient weather data for correlation analysis.")
