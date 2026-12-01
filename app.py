@@ -399,19 +399,19 @@ with st.sidebar:
     brgy_options = sorted(df['Barangay'].dropna().unique())
     barangay_filter = st.multiselect("Filter by Barangay:", options=brgy_options, default=brgy_options)
 
-    year_min = int(df['Year'].dropna().min()) if df['Year'].notna().any() else 2015
+    year_min = int(df['Year'].dropna().min()) if df['Year'].notna().any() else 2014
     year_max = int(df['Year'].dropna().max()) if df['Year'].notna().any() else 2025
     year_range = st.slider("Year Range", year_min, year_max, (year_min, year_max))
 
 df_f = df[(df['Barangay'].isin(barangay_filter)) & (df['Year'].between(year_range[0], year_range[1]))].copy()
 
-tab_overview, tab_obj1, tab_obj2_cluster, tab_obj2_severity, tab_obj2_rules, tab_obj3, tab_weather = st.tabs([
+tab_overview, tab_frequency, tab_clusters, tab_severity, tab_rules, tab_recommendations, tab_weather = st.tabs([
     "Overview",
-    "Obj 1: Frequency & Seasonality",
-    "Obj 2: High-Risk Clusters",
-    "Obj 2: Severity Classification",
-    "Obj 2: Association Rules",
-    "Obj 3: Preparedness Recommendations",
+    "Frequency & Seasonality",
+    "High-Risk Clusters",
+    "Severity Classification",
+    "Association Rules",
+    "Preparedness Recommendations",
     "Weather Context"
 ])
 
@@ -439,8 +439,8 @@ with tab_overview:
         ax.set_ylabel('')
         st.pyplot(fig)
 
-with tab_obj1:
-    st.markdown("### Objective 1: Frequency and Seasonal Occurrence")
+with tab_frequency:
+    st.markdown("### Frequency and Seasonal Occurrence")
     st.markdown("<div class='insight-text'>Identify the most affected barangays, the most common flood-causing weather systems, and the seasonal timing of flood events.</div>", unsafe_allow_html=True)
     
     st.markdown(f"<div class='insight-text'>The most dominant flood-causing weather system is <b>{df_f['Flood_Cause'].value_counts().idxmax()}</b>, accounting for <b>{df_f['Flood_Cause'].value_counts(normalize=True).max()*100:.1f}%</b> of all recorded events.</div>", unsafe_allow_html=True)
@@ -490,8 +490,8 @@ with tab_obj1:
         plt.tight_layout()
         st.pyplot(fig)
 
-with tab_obj2_cluster:
-    st.markdown("### Objective 2: Identifying Patterns via K-Means Clustering")
+with tab_clusters:
+    st.markdown("### Identifying Patterns via K-Means Clustering")
     st.markdown("<div class='insight-text'>Group flood events by risk characteristics to identify high-risk barangays (Tier 1).</div>", unsafe_allow_html=True)
 
     agg = df_f.groupby('Barangay').agg(
@@ -553,8 +553,8 @@ with tab_obj2_cluster:
     else:
         st.info("Not enough barangays for clustering.")
 
-with tab_obj2_severity:
-    st.markdown("### Objective 2: Classifying Flood Severity via Decision Tree")
+with tab_severity:
+    st.markdown("### Classifying Flood Severity via Decision Tree")
     st.markdown("<div class='insight-text'>Categorize flood events by severity level based on water level, number of affected families, and recorded damage.</div>", unsafe_allow_html=True)
     
     mdf = df_f.dropna(subset=['Water_Level_Ft', 'Families_Affected', 'Total_Damage', 'Severity'])
@@ -602,8 +602,8 @@ with tab_obj2_severity:
     else:
         st.info("Not enough data for Decision Tree.")
 
-with tab_obj2_rules:
-    st.markdown("### Objective 2: Discovering Associations via Apriori")
+with tab_rules:
+    st.markdown("### Discovering Associations via Apriori")
     st.markdown("<div class='insight-text'>Discover relationships between flood-causing weather systems, affected barangays, seasonal timing, and damage outcomes.</div>", unsafe_allow_html=True)
     
     txn_df = df_f.dropna(subset=['Barangay'])
@@ -652,8 +652,8 @@ with tab_obj2_rules:
     else:
         st.info("Not enough transactions for Association Rules.")
 
-with tab_obj3:
-    st.markdown("### Objective 3: Data-Driven Preparedness Recommendations")
+with tab_recommendations:
+    st.markdown("### Data-Driven Preparedness Recommendations")
     st.markdown("<div class='insight-text'>These recommendations are generated based on the patterns and trends identified in the previous tabs.</div>", unsafe_allow_html=True)
     
     top_brgy = df_f['Barangay'].value_counts().idxmax() if not df_f.empty else 'N/A'
