@@ -607,67 +607,133 @@ with tab_frequency:
         st.pyplot(fig)
 
 with tab_clusters:
-    st.markdown("### Identifying Patterns via K-Means Clustering")
-    st.markdown("<div class='insight-text'>Group flood events by risk characteristics to identify high-risk barangays (Tier 1).</div>", unsafe_allow_html=True)
+    st.markdown("### K-Means Clustering of Individual Flood Records")
+    st.markdown(
+        "<div class='insight-text'>K-Means groups individual flood records using only "
+        "Families Affected and Total Recorded Damage (Infrastructure Damage + "
+        "Agricultural Damage). Barangay and Water Level are not clustering inputs; "
+        "they remain available for descriptive analysis.</div>",
+        unsafe_allow_html=True
+    )
 
-    agg = df_f.groupby('Barangay').agg(
-        Total_Records=('Year', 'count'),
-        Mean_Water_Level=('Water_Level_Ft', 'mean'),
-        Max_Water_Level=('Water_Level_Ft', 'max'),
-        Mean_Families=('Families_Affected', 'mean'),
-        Total_Families=('Families_Affected', 'sum'),
-        Total_Damage=('Total_Damage', 'sum'),
-        Severe_Count=('Severity', lambda x: (x == 'High').sum())
-    ).fillna(0)
+    # Each row represents one individual flood record.
+    # Use only the two variables specified in the revised methodology.
+    cluster_data = df_f.dropna(
+        subset=['Families_Affected', 'Total_Damage']
+    ).copy()
 
-    if len(agg) >= 3:
-        feature_cols = ['Mean_Water_Level', 'Max_Water_Level', 'Mean_Families', 'Total_Families', 'Total_Damage', 'Total_Records', 'Severe_Count']
-        X = agg[feature_cols].copy()
-        X = X.loc[:, X.std() > 0]
-        X_scaled = StandardScaler().fit_transform(X)
+    feature_cols = ['Families_Affected', 'Total_Damage']
+    if len(cluster_data) >= 3:
+        X_cluster = cluster_data[feature_cols].astype(float)
+        scaler = StandardScaler()
+        X_scaled = scaler.fit_transform(X_cluster)
 
-        km = KMeans(n_clusters=3, random_state=42, n_init=10)
-        labels = km.fit_predict(X_scaled)
-        sil = silhouette_score(X_scaled, labels) if len(set(labels)) > 1 else 0.0
+        kmeans = KMeans(n_clusters=3, random_state=42, n_init=10)
+        cluster_data['Cluster'] = kmeans.fit_predict(X_scaled)
 
-        st.markdown(f"<div class='insight-text'>K-Means clustering identified 3 distinct clusters with a Silhouette Score of <b>{sil:.4f}</b> and a Within-Cluster Sum of Squares (WSS) of <b>{km.inertia_:,.2f}</b>.</div>", unsafe_allow_html=True)
+        if cluster_data['Cluster'].nunique() > 1 and len(cluster_data) > cluster_data['Cluster'].nunique():
+            sil = silhouette_score(X_scaled, cluster_data['Cluster'])
+        else:
+            sil = np.nan
+
+        # Name clusters by the average standardized centroid position across
+        # the two impact variables: lowest = Low, middle = Moderate, highest = High.
+        centroid_scores = kmeans.cluster_centers_.mean(axis=1)
+        ordered = np.argsort(centroid_scores)
+        impact_map = {
+            int(ordered[0]): 'Low Impact',
+            int(ordered[1]): 'Moderate Impact',
+            int(ordered[2]): 'High Impact'
+        }
+        cluster_data['Impact_Level'] = cluster_data['Cluster'].map(impact_map)
+
+        # Summaries describe the individual records assigned to each cluster.
+        cluster_summary = cluster_data.groupby('Impact_Level').agg(
+            Number_of_Records=('Families_Affected', 'size'),
+            Average_Families_Affected=('Families_Affected', 'mean'),
+            Average_Total_Damage=('Total_Damage', 'mean'),
+            Median_Families_Affected=('Families_Affected', 'median'),
+            Median_Total_Damage=('Total_Damage', 'median')
+        ).reindex(['Low Impact', 'Moderate Impact', 'High Impact'])
+
+        st.markdown(
+            f"<div class='insight-text'>The analysis grouped <b>{len(cluster_data):,}</b> "
+            f"individual flood records into three impact clusters. "
+            f"Silhouette Score: <b>{sil:.4f}</b>; "
+            f"Within-Cluster Sum of Squares (WSS): <b>{kmeans.inertia_:,.4f}</b>.</div>",
+            unsafe_allow_html=True
+        )
 
         c1, c2, c3 = st.columns(3)
-        c1.metric("Clusters", 3)
-        c2.metric("Silhouette Score", f"{sil:.4f}")
-        c3.metric("Within-Cluster SS", f"{km.inertia_:,.2f}")
+        c1.metric("Flood Records Clustered", f"{len(cluster_data):,}")
+        c2.metric("Silhouette Score", f"{sil:.4f}" if pd.notna(sil) else "N/A")
+        c3.metric("Within-Cluster SS", f"{kmeans.inertia_:,.2f}")
 
-        agg['Cluster'] = labels
-        cluster_rank = agg.groupby('Cluster')['Total_Damage'].mean().sort_values(ascending=False)
-        rank_map = {c: f"Tier {i+1}" for i, c in enumerate(cluster_rank.index)}
-        agg['Risk_Tier'] = agg['Cluster'].map(rank_map)
-
-        pca = PCA(n_components=2, random_state=42)
-        X_pca = pca.fit_transform(X_scaled)
-
+        st.markdown("#### Distribution of Flood Records by Impact Level")
         col1, col2 = st.columns(2)
         with col1:
-            fig, ax = plt.subplots(figsize=(6, 4.5))
-            counts = pd.Series(labels).value_counts().sort_index()
-            sns.barplot(x=[f"Cluster {i}" for i in counts.index], y=counts.values, palette="viridis", ax=ax)
-            ax.set_ylabel("Barangays")
-            ax.set_title("Barangays per Cluster")
+            counts = cluster_data['Impact_Level'].value_counts().reindex(
+                ['Low Impact', 'Moderate Impact', 'High Impact']
+            ).fillna(0)
+            fig, ax = plt.subplots(figsize=(7, 4.5))
+            sns.barplot(x=counts.index, y=counts.values,
+                        order=['Low Impact', 'Moderate Impact', 'High Impact'],
+                        palette=['#10b981', '#f59e0b', '#dc2626'], ax=ax)
+            ax.set_xlabel("Impact Level")
+            ax.set_ylabel("Number of Individual Flood Records")
+            ax.set_title("Flood Records per Impact Cluster")
+            plt.xticks(rotation=15, ha='right')
             sns.despine()
-            st.pyplot(fig)
-        with col2:
-            fig, ax = plt.subplots(figsize=(6, 4.5))
-            sc = ax.scatter(X_pca[:, 0], X_pca[:, 1], c=labels, cmap='viridis', s=100, alpha=0.9, edgecolors='white', linewidth=1.5)
-            plt.colorbar(sc, label='Cluster')
-            ax.set_xlabel("PC1")
-            ax.set_ylabel("PC2")
-            ax.set_title("Barangays in PCA Space")
-            sns.despine()
+            plt.tight_layout()
             st.pyplot(fig)
 
-        ranked = agg.sort_values(['Risk_Tier', 'Total_Damage'], ascending=[True, False])
-        st.dataframe(ranked[['Risk_Tier', 'Cluster', 'Total_Records', 'Mean_Water_Level', 'Max_Water_Level', 'Mean_Families', 'Total_Families', 'Total_Damage', 'Severe_Count']].round(2), use_container_width=True)
+        with col2:
+            fig, ax = plt.subplots(figsize=(7, 4.5))
+            for level, color in [
+                ('Low Impact', '#10b981'),
+                ('Moderate Impact', '#f59e0b'),
+                ('High Impact', '#dc2626')
+            ]:
+                subset = cluster_data[cluster_data['Impact_Level'] == level]
+                ax.scatter(
+                    subset['Families_Affected'], subset['Total_Damage'],
+                    label=level, alpha=0.75, s=55, color=color,
+                    edgecolors='white', linewidth=0.5
+                )
+            ax.set_xlabel("Families Affected")
+            ax.set_ylabel("Total Recorded Damage (PHP)")
+            ax.set_title("K-Means Clusters by the Two Input Variables")
+            ax.ticklabel_format(style='plain', axis='y')
+            ax.legend()
+            sns.despine()
+            plt.tight_layout()
+            st.pyplot(fig)
+
+        st.markdown("#### Cluster Profile")
+        st.dataframe(cluster_summary.round(2), use_container_width=True)
+
+        # Show record-level assignments; Barangay and dates are descriptive fields only.
+        display_cols = [
+            c for c in ['Barangay', 'Year', 'Month', 'Day',
+                        'Families_Affected', 'Total_Damage',
+                        'Cluster', 'Impact_Level']
+            if c in cluster_data.columns
+        ]
+        st.markdown("#### Individual Flood-Record Cluster Assignments")
+        st.dataframe(
+            cluster_data[display_cols].sort_values(
+                ['Impact_Level', 'Total_Damage'],
+                ascending=[True, False]
+            ).round(2),
+            use_container_width=True,
+            height=450
+        )
+        st.caption(
+            "Barangay, Year, Month, and Day are shown only to identify or describe "
+            "each record. They are not included in the K-Means feature matrix."
+        )
     else:
-        st.info("Not enough barangays for clustering.")
+        st.info("At least three complete individual flood records are required for K-Means clustering.")
 
 with tab_severity:
     st.markdown("### Classifying Flood Severity")
